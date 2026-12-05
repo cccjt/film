@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
+  <title>登录 - 影视站</title>
+  <link rel="stylesheet" href="../static/app.css" />
+</head>
+<body>
+  <div class="login-page">
+    <form class="login-card" id="login-form">
+      <div class="form-row">
+        <input type="password" id="password" placeholder="请输入访问密码" autocomplete="current-password" autofocus required />
+      </div>
+      <!-- 锁定倒计时 / 剩余尝试次数提示（正常状态为空） -->
+      <div class="lock-tip" id="lock-tip"></div>
+    </form>
+  </div>
+  <script src="../static/app.js"></script>
+  <script>
+    // 已登录访问登录页：直接进电影站（角色不同只影响顶部有没有后台入口）
+    (async () => {
+      try {
+        await api('../api/admin/auth/me');
+        location.href = '../site/';
+      } catch (e) { /* 未登录：停留本页 */ }
+    })();
+
+    let submitting = false;
+    let lockTimer = null;
+
+    /** 进入锁定倒计时：逐秒刷新提示。 */
+    function startLockCountdown(seconds) {
+      const tip = document.getElementById('lock-tip');
+      if (lockTimer) clearInterval(lockTimer);
+      const tick = () => {
+        if (seconds <= 0) {
+          clearInterval(lockTimer);
+          lockTimer = null;
+          tip.textContent = '';
+          return;
+        }
+        const m = Math.floor(seconds / 60);
+        const s = String(seconds % 60).padStart(2, '0');
+        tip.textContent = `已锁定，请 ${m > 0 ? m + ' 分 ' : ''}${s} 秒 后重试`;
+        seconds -= 1;
+      };
+      tick();
+      lockTimer = setInterval(tick, 1000);
+    }
+
+    const form = document.getElementById('login-form');
+    const passwordInput = document.getElementById('password');
+
+    /** 提交登录（回车即走这里；submitting 防止重复提交）。 */
+    async function submitLogin() {
+      if (submitting) return;
+      const tip = document.getElementById('lock-tip');
+      submitting = true;
+      try {
+        await api('../api/admin/auth/login', {
+          method: 'POST',
+          body: { password: passwordInput.value },
+        });
+        // 登录成功一律进电影站；管理员在站内顶部会多一个「后台管理」入口
+        location.href = '../site/';
+      } catch (err) {
+        submitting = false;
+        if (err.code === 429 && err.data && err.data.retryAfterSeconds) {
+          // 锁定：进入倒计时
+          startLockCountdown(err.data.retryAfterSeconds);
+          return;
+        }
+        if (err.code === 401 && err.data && err.data.remainingAttempts != null) {
+          tip.textContent = `密码错误，还可尝试 ${err.data.remainingAttempts} 次`;
+        } else {
+          tip.textContent = err.message || '登录失败';
+        }
+        passwordInput.focus();
+        passwordInput.select();
+      }
+    }
+
+    // 监听回车：输入框内按 Enter 即提交
+    passwordInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitLogin();
+      }
+    });
+    // 表单隐式提交（双保险）
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      submitLogin();
+    });
+  </script>
+</body>
+</html>

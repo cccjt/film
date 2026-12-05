@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>影片管理 - 电影后台</title>
+  <link rel="stylesheet" href="../static/app.css" />
+</head>
+<body>
+  <script src="../static/app.js"></script>
+  <script>
+    const state = { page: 1, pageSize: 20, keyword: '', category: '', status: '', siteId: '' };
+    const CATEGORIES = ['电影', '电视剧', '动漫', '综艺', '纪录片', '其他'];
+
+    renderLayout('videos', '影片管理', '影片列表 / 编辑 / 删除（同名影片由采集器自动合并）', `
+      <div class="card">
+        <div class="toolbar">
+          <input type="text" id="f-keyword" placeholder="搜索标题 / 简介" style="width:220px" />
+          <select id="f-category">
+            <option value="">全部分类</option>
+            ${CATEGORIES.map((c) => `<option value="${c}">${c}</option>`).join('')}
+          </select>
+          <select id="f-site">
+            <option value="">全部采集站</option>
+          </select>
+          <select id="f-status">
+            <option value="">全部状态</option>
+            <option value="published">已发布</option>
+            <option value="draft">草稿</option>
+          </select>
+          <button class="btn primary" id="btn-search">查询</button>
+          <div class="spacer"></div>
+          <button class="btn" id="btn-add">新增影片</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:64px">ID</th><th>标题</th><th>分类</th><th style="width:150px">采集站</th>
+                <th>年份</th><th>评分</th><th>状态</th><th>添加时间</th><th>更新时间</th><th style="width:150px">操作</th>
+              </tr>
+            </thead>
+            <tbody id="list-body">
+              <tr><td colspan="10" style="color:var(--text-3);padding:30px;text-align:center">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <span id="page-info"></span>
+          <div class="spacer"></div>
+          <button class="btn small" id="btn-prev">上一页</button>
+          <button class="btn small" id="btn-next">下一页</button>
+        </div>
+      </div>
+    `);
+
+    /** 采集站文案：无 site_id 为手动添加，站点已删除时回退原始 ID。 */
+    function siteText(siteId, siteName) {
+      if (!siteId) return '-';
+      return siteName || `已删除站点 (${siteId})`;
+    }
+
+    /** 采集站单元格（长 ID 省略显示，悬停看全称）。 */
+    function siteCell(v) {
+      const text = siteText(v.siteId, v.siteName);
+      return `<span class="ellipsis" style="max-width:150px" title="${escapeHtml(text)}">${escapeHtml(text)}</span>`;
+    }
+
+    /** 采集站筛选项：只列出有影片的采集站。 */
+    async function loadSiteOptions() {
+      const sites = await api('../api/admin/videos/sites');
+      document.getElementById('f-site').innerHTML = '<option value="">全部采集站</option>' +
+        sites.map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(siteText(s.id, s.name))}（${fmtNum(s.count)}）</option>`).join('');
+    }
+
+    /** 加载影片列表。 */
+    async function load() {
+      const params = new URLSearchParams({ page: state.page, pageSize: state.pageSize });
+      if (state.keyword) params.set('keyword', state.keyword);
+      if (state.category) params.set('category', state.category);
+      if (state.status) params.set('status', state.status);
+      if (state.siteId) params.set('siteId', state.siteId);
+      const data = await api('../api/admin/videos?' + params.toString());
+      const rows = data.list || [];
+      document.getElementById('list-body').innerHTML = rows.length
+        ? rows.map((v) => `
+          <tr>
+            <td title="${escapeHtml(v.id)}">${escapeHtml(String(v.id).slice(0, 8))}</td>
+            <td><span class="ellipsis" title="${escapeHtml(v.title)}">${escapeHtml(v.title)}</span></td>
+            <td>${escapeHtml(v.category || '-')}</td>
+            <td>${siteCell(v)}</td>
+            <td>${v.year || '-'}</td>
+            <td>${v.rating ? Number(v.rating).toFixed(1) : '-'}</td>
+            <td>${v.status === 'published' ? '<span class="badge green">已发布</span>' : '<span class="badge gray">草稿</span>'}</td>
+            <td>${fmtTime(v.createTime)}</td>
+            <td>${fmtTime(v.updateTime)}</td>
+            <td class="actions">
+              <button class="btn small" data-act="detail" data-id="${escapeHtml(v.id)}">详情</button>
+              <button class="btn small" data-act="edit" data-id="${escapeHtml(v.id)}">编辑</button>
+              <button class="btn small danger" data-act="del" data-id="${escapeHtml(v.id)}" data-title="${escapeHtml(v.title)}">删除</button>
+            </td>
+          </tr>`).join('')
+        : '<tr><td colspan="10" style="color:var(--text-3);padding:30px;text-align:center">暂无影片</td></tr>';
+
+      const totalPage = Math.max(1, Math.ceil(data.total / data.pageSize));
+      document.getElementById('page-info').textContent = `第 ${data.page} / ${totalPage} 页，共 ${fmtNum(data.total)} 条`;
+      document.getElementById('btn-prev').disabled = data.page <= 1;
+      document.getElementById('btn-next').disabled = data.page >= totalPage;
+    }
+
+    /** 影片详情弹窗（含播放源）。 */
+    async function showDetail(id) {
+      const v = await api('../api/admin/videos/' + encodeURIComponent(id));
+      const sources = (v.playSources || []).map((s) => {
+        const items = (s.vod_play_url || []).map((ep) => `
+          <div class="sg-item"><span class="name">${escapeHtml(ep.name)}</span><span class="url" title="${escapeHtml(ep.play_url)}">${escapeHtml(ep.play_url)}</span></div>`).join('');
+        return `<div class="source-group"><div class="sg-head">线路：${escapeHtml(s.vod_play_from)}（${(s.vod_play_url || []).length} 集）</div><div class="sg-list">${items || '<div class="sg-item">无剧集</div>'}</div></div>`;
+      }).join('');
+      openDialog('影片详情', `
+        <div class="form-row"><label>标题</label><div>${escapeHtml(v.title)}</div></div>
+        <div class="form-grid">
+          <div class="form-row"><label>分类 / 年份 / 评分</label><div>${escapeHtml(v.category)} / ${v.year || '-'} / ${v.rating ? Number(v.rating).toFixed(1) : '-'}</div></div>
+          <div class="form-row"><label>地区 / 剧集</label><div>${escapeHtml(v.region || '-')} / ${escapeHtml(v.episodes || '-')}</div></div>
+        </div>
+        <div class="form-row"><label>采集站</label><div>${escapeHtml(siteText(v.siteId, v.siteName))}</div></div>
+        <div class="form-row"><label>导演 / 演员</label><div>${escapeHtml(v.director || '-')} / ${escapeHtml(fmtList(v.actors))}</div></div>
+        <div class="form-row"><label>标签 / 语言</label><div>${(v.tags || []).map((t) => `<span class="tag">${escapeHtml(t)}</span>`).join('') || '-'} / ${escapeHtml(fmtList(v.language))}</div></div>
+        <div class="form-row"><label>播放地址（首集）</label><div style="word-break:break-all;font-size:12.5px;color:var(--text-2)">${escapeHtml(v.playUrl || '-')}</div></div>
+        <div class="form-row"><label>播放源（${(v.playSources || []).length} 条线路）</label>${sources || '<div style="color:var(--text-3)">无播放源</div>'}</div>
+        <div class="form-row"><label>简介</label><div style="max-height:160px;overflow-y:auto;color:var(--text-2);font-size:12.5px;white-space:pre-wrap">${escapeHtml(v.description || '暂无简介')}</div></div>
+      `, [{ label: '关闭', primary: true }]);
+    }
+
+    /** 新增 / 编辑弹窗。 */
+    async function showEdit(id) {
+      const isNew = !id;
+      const v = isNew ? {} : await api('../api/admin/videos/' + encodeURIComponent(id));
+      const form = `
+        <div class="form-row"><label>标题 *</label><input type="text" id="v-title" value="${escapeHtml(v.title || '')}" /></div>
+        <div class="form-grid">
+          <div class="form-row"><label>分类</label><select id="v-category">${CATEGORIES.map((c) => `<option ${v.category === c ? 'selected' : ''}>${c}</option>`).join('')}</select></div>
+          <div class="form-row"><label>状态</label><select id="v-status"><option value="published" ${v.status !== 'draft' ? 'selected' : ''}>已发布</option><option value="draft" ${v.status === 'draft' ? 'selected' : ''}>草稿</option></select></div>
+          <div class="form-row"><label>年份</label><input type="number" id="v-year" value="${v.year || new Date().getFullYear()}" /></div>
+          <div class="form-row"><label>评分（0-10）</label><input type="number" id="v-rating" step="0.1" min="0" max="10" value="${v.rating ?? 0}" /></div>
+        </div>
+        <div class="form-grid">
+          <div class="form-row"><label>地区</label><input type="text" id="v-region" value="${escapeHtml(v.region || '')}" /></div>
+          <div class="form-row"><label>剧集（如：全32集）</label><input type="text" id="v-episodes" value="${escapeHtml(v.episodes || '')}" /></div>
+        </div>
+        <div class="form-row"><label>导演</label><input type="text" id="v-director" value="${escapeHtml(v.director || '')}" /></div>
+        <div class="form-row"><label>演员（逗号分隔）</label><input type="text" id="v-actors" value="${escapeHtml((v.actors || []).join(','))}" /></div>
+        <div class="form-row"><label>标签（逗号分隔）</label><input type="text" id="v-tags" value="${escapeHtml((v.tags || []).join(','))}" /></div>
+        <div class="form-row"><label>语言（逗号分隔）</label><input type="text" id="v-language" value="${escapeHtml((v.language || []).join(','))}" /></div>
+        <div class="form-row"><label>封面图地址</label><input type="text" id="v-coverImage" value="${escapeHtml(v.coverImage || '')}" /></div>
+        <div class="form-row"><label>播放地址（首集 m3u8/mp4）</label><input type="text" id="v-playUrl" value="${escapeHtml(v.playUrl || '')}" /></div>
+        <div class="form-row"><label>播放源 JSON（可选，格式：[{"vod_play_from":"线路","vod_play_url":[{"name":"第01集","play_url":"..."}]}]）</label><textarea id="v-playSources" placeholder="留空表示不修改播放源">${v.playSources ? escapeHtml(JSON.stringify(v.playSources)) : ''}</textarea></div>
+        <div class="form-row"><label>简介</label><textarea id="v-description" style="min-height:70px">${escapeHtml(v.description || '')}</textarea></div>`;
+
+      const ok = await openDialog(isNew ? '新增影片' : '编辑影片', form, [
+        { label: '取消' },
+        { label: '保存', primary: true, act: 'save' },
+      ]);
+      if (!ok) return;
+
+      const split = (text) => text.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+      const sourcesText = document.getElementById('v-playSources').value.trim();
+      let playSources;
+      if (sourcesText) {
+        try { playSources = JSON.parse(sourcesText); } catch (e) { toast('播放源 JSON 格式错误', 'error'); return; }
+      }
+      const body = {
+        title: document.getElementById('v-title').value.trim(),
+        category: document.getElementById('v-category').value,
+        status: document.getElementById('v-status').value,
+        year: Number(document.getElementById('v-year').value) || undefined,
+        rating: Number(document.getElementById('v-rating').value) || 0,
+        region: document.getElementById('v-region').value.trim(),
+        episodes: document.getElementById('v-episodes').value.trim(),
+        director: document.getElementById('v-director').value.trim(),
+        actors: split(document.getElementById('v-actors').value),
+        tags: split(document.getElementById('v-tags').value),
+        language: split(document.getElementById('v-language').value),
+        coverImage: document.getElementById('v-coverImage').value.trim(),
+        playUrl: document.getElementById('v-playUrl').value.trim(),
+        description: document.getElementById('v-description').value,
+      };
+      if (playSources !== undefined) body.playSources = playSources;
+
+      try {
+        if (isNew) {
+          await api('../api/admin/videos', { method: 'POST', body });
+          toast('创建成功', 'success');
+        } else {
+          await api('../api/admin/videos/' + encodeURIComponent(id), { method: 'PUT', body });
+          toast('更新成功', 'success');
+        }
+        load();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    /** 通用弹窗：返回 Promise<boolean>（按了主按钮 resolve true）。 */
+    function openDialog(title, bodyHtml, buttons) {
+      return new Promise((resolve) => {
+        const mask = document.createElement('div');
+        mask.className = 'mask';
+        const foot = buttons.map((b, i) =>
+          `<button class="btn ${b.primary ? 'primary' : ''}" data-i="${i}">${escapeHtml(b.label)}</button>`).join('');
+        mask.innerHTML = `
+          <div class="dialog">
+            <div class="dialog-head"><span>${escapeHtml(title)}</span><button class="close" data-i="-1">&times;</button></div>
+            <div class="dialog-body">${bodyHtml}</div>
+            <div class="dialog-foot">${foot}</div>
+          </div>`;
+        document.body.appendChild(mask);
+        let done = false;
+        const close = (result) => { if (!done) { done = true; mask.remove(); resolve(result); } };
+        mask.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-i]');
+          if (!btn) { if (e.target === mask) close(false); return; }
+          const index = Number(btn.dataset.i);
+          if (index < 0) { close(false); return; }
+          const config = buttons[index];
+          if (config.act === 'save') { close(true); return; }
+          close(false);
+        });
+      });
+    }
+
+    /** 事件绑定。 */
+    document.getElementById('btn-search').addEventListener('click', () => {
+      state.keyword = document.getElementById('f-keyword').value.trim();
+      state.category = document.getElementById('f-category').value;
+      state.status = document.getElementById('f-status').value;
+      state.siteId = document.getElementById('f-site').value;
+      state.page = 1;
+      load().catch((e) => toast(e.message, 'error'));
+    });
+    document.getElementById('f-keyword').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('btn-search').click();
+    });
+    document.getElementById('btn-prev').addEventListener('click', () => { state.page -= 1; load(); });
+    document.getElementById('btn-next').addEventListener('click', () => { state.page += 1; load(); });
+    document.getElementById('btn-add').addEventListener('click', () => showEdit(null));
+    document.getElementById('list-body').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const { act, id, title } = btn.dataset;
+      if (act === 'detail') showDetail(id).catch((err) => toast(err.message, 'error'));
+      if (act === 'edit') showEdit(id).catch((err) => toast(err.message, 'error'));
+      if (act === 'del') {
+        confirmDialog(`确定删除影片《${title}》？删除后不可恢复。`, '删除影片').then((yes) => {
+          if (!yes) return;
+          api('../api/admin/videos/' + encodeURIComponent(id), { method: 'DELETE', body: {} })
+            .then(() => { toast('删除成功', 'success'); load(); })
+            .catch((err) => toast(err.message, 'error'));
+        });
+      }
+    });
+
+    loadSiteOptions().catch((e) => toast(e.message, 'error'));
+    load().catch((e) => toast(e.message, 'error'));
+  </script>
+</body>
+</html>

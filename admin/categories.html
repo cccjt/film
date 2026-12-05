@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>分类管理 - 电影后台</title>
+  <link rel="stylesheet" href="../static/app.css?v=20261031" />
+</head>
+<body>
+  <script src="../static/app.js"></script>
+  <script>
+    const STATE = { tree: [], targetNode: null };
+
+    renderLayout('categories', '分类管理', '分类树 / 可见性开关 / 右键分类可「合并到」另一个分类（仅全局视图）/ 从采集站同步（隐藏父分类会联动隐藏子分类）', `
+      <div class="card">
+        <div class="toolbar">
+          <select id="f-site"><option value="">全局分类</option></select>
+          <button class="btn primary" id="btn-load">查询</button>
+          <span class="badge gray" id="merge-hint">右键分类可合并</span>
+          <div class="spacer"></div>
+          <button class="btn" id="btn-sync">同步采集站分类</button>
+        </div>
+        <div id="cat-tree"><div style="color:var(--text-3);padding:20px;text-align:center">加载中...</div></div>
+      </div>
+      <div class="card" style="margin-top:14px">
+        <div class="toolbar">
+          <span style="font-weight:600">合并规则</span>
+          <span class="badge gray" id="rule-count">0 条</span>
+          <div class="spacer"></div>
+          <span style="color:var(--text-3);font-size:12.5px">删除规则只影响后续采集入库，不回滚已迁移影片</span>
+        </div>
+        <div id="rule-list"></div>
+      </div>
+    `);
+
+    /** 加载采集站下拉（用于筛选）。 */
+    async function loadSites() {
+      const data = await api('../api/admin/collector-sites?pageSize=200');
+      const select = document.getElementById('f-site');
+      select.innerHTML = '<option value="">全局分类</option>' +
+        (data.list || []).map((s) => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+    }
+
+    /** 加载分类树。 */
+    async function load() {
+      const siteId = document.getElementById('f-site').value;
+      const data = await api('../api/admin/categories' + (siteId ? '?siteId=' + encodeURIComponent(siteId) : ''));
+      STATE.tree = data.list || [];
+      renderTree();
+      syncMergeHint(siteId);
+    }
+
+    function syncMergeHint(siteId) {
+      const hint = document.getElementById('merge-hint');
+      hint.textContent = siteId ? '站点视图仅展示，切换「全局分类」才能合并' : '全局视图：右键分类可合并';
+    }
+
+    function nodeAttrs(id, name, isParent) {
+      return `data-node-id="${escapeHtml(id)}" data-node-name="${escapeHtml(name)}" data-node-parent="${isParent ? '1' : '0'}"`;
+    }
+
+    /** 渲染分类树；父分类行与子分类标签都记录节点信息供右键菜单使用。 */
+    function renderTree() {
+      const box = document.getElementById('cat-tree');
+      if (!STATE.tree.length) {
+        box.innerHTML = '<div style="color:var(--text-3);padding:20px;text-align:center">暂无分类，请点击「同步采集站分类」</div>';
+        return;
+      }
+      box.innerHTML = STATE.tree.map((parent) => `
+        <div class="cat-node">
+          <div class="cat-row" ${nodeAttrs(parent.id, parent.type_name, true)}>
+            <label class="switch"><input type="checkbox" ${parent.visible ? 'checked' : ''} data-visible="${escapeHtml(parent.id)}" /><span class="slider"></span></label>
+            <span class="cat-name">${escapeHtml(parent.type_name)}</span>
+            <span class="badge gray">${escapeHtml(parent.siteName || '')}</span>
+            <span class="badge blue">${(parent.children || []).length} 个子分类</span>
+          </div>
+          <div class="cat-children">
+            ${(parent.children || []).map((c) => `
+              <span class="cat-child ${c.visible ? '' : 'hidden'}" ${nodeAttrs(c.id, c.type_name, false)}>
+                <label class="switch" style="transform:scale(0.8);transform-origin:left"><input type="checkbox" ${c.visible ? 'checked' : ''} data-visible="${escapeHtml(c.id)}" /><span class="slider"></span></label>
+                ${escapeHtml(c.type_name)}
+              </span>`).join('') || '<span style="color:var(--text-3);font-size:12.5px">无子分类</span>'}
+          </div>
+        </div>`).join('');
+
+      box.querySelectorAll('[data-visible]').forEach((el) => {
+        el.addEventListener('change', async () => {
+          const id = el.dataset.visible;
+          try {
+            await api('../api/admin/categories/' + encodeURIComponent(id) + '/visible', {
+              method: 'PUT',
+              body: { visible: el.checked },
+            });
+            toast('已更新', 'success');
+            load();
+          } catch (e) { toast(e.message, 'error'); el.checked = !el.checked; }
+        });
+      });
+    }
+
+    // ===== 右键合并 =====
+
+    function hideMenu() {
+      const menu = document.getElementById('ctx-menu');
+      if (menu) menu.remove();
+    }
+
+    function showMenu(x, y, node) {
+      hideMenu();
+      const menu = document.createElement('div');
+      menu.id = 'ctx-menu';
+      menu.className = 'ctx-menu';
+      menu.style.left = Math.min(x, window.innerWidth - 160) + 'px';
+      menu.style.top = Math.min(y, window.innerHeight - 50) + 'px';
+      menu.innerHTML = '<button type="button" data-act="merge">合并到…</button>';
+      document.body.appendChild(menu);
+      menu.querySelector('[data-act="merge"]').addEventListener('click', () => {
+        hideMenu();
+        openMergeDialog(node);
+      });
+    }
+
+    /** 目标分类选项：父分类只能选其他父分类；子分类可以选父分类或其他子分类。 */
+    function mergeTargets(node) {
+      const isParent = node.parent === '1';
+      const rows = [];
+      if (isParent) {
+        STATE.tree.forEach((parent) => {
+          if (String(parent.id) !== node.id) rows.push({ id: parent.id, name: parent.type_name, isParent: true });
+        });
+        return rows;
+      }
+      STATE.tree.forEach((parent) => {
+        rows.push({ id: parent.id, name: parent.type_name, isParent: true });
+        (parent.children || []).forEach((child) => {
+          if (String(child.id) !== node.id) rows.push({ id: child.id, name: child.type_name, isParent: false });
+        });
+      });
+      return rows;
+    }
+
+    function openMergeDialog(node) {
+      const targets = mergeTargets(node);
+      if (!targets.length) {
+        toast('没有可合并的目标分类', 'error');
+        return;
+      }
+      const options = targets.map((item) => `
+        <option value="${escapeHtml(item.id)}">${item.isParent ? '【父分类】' : '　'}${escapeHtml(item.name)}</option>
+      `).join('');
+      const mask = document.createElement('div');
+      mask.className = 'mask';
+      mask.innerHTML = `
+        <div class="dialog" style="max-width:460px">
+          <div class="dialog-head"><span>合并分类</span><button type="button" class="close" data-act="cancel">×</button></div>
+          <div class="dialog-body">
+            <div class="merge-tip">把「<b>${escapeHtml(node.name)}</b>」合并到：</div>
+            <select id="merge-target" style="width:100%">${options}</select>
+            <div class="merge-warn">确认后会立即迁移已有影片到目标分类；目标是具体类型时类型标签也会统一成目标名。合并后原分类从分类树移除，后续采集按此规则入库，操作不可撤销。</div>
+          </div>
+          <div class="dialog-foot">
+            <button type="button" class="btn" data-act="cancel">取消</button>
+            <button type="button" class="btn primary" data-act="ok">确认合并</button>
+          </div>
+        </div>`;
+      document.body.appendChild(mask);
+
+      mask.addEventListener('click', (e) => {
+        const act = e.target.closest('[data-act]') ? e.target.closest('[data-act]').dataset.act : null;
+        if (act === 'cancel' || e.target === mask) mask.remove();
+        if (act === 'ok') submitMerge(mask, node);
+      });
+    }
+
+    async function submitMerge(mask, node) {
+      const select = mask.querySelector('#merge-target');
+      const button = mask.querySelector('[data-act="ok"]');
+      const targetId = select.value;
+      const targetName = select.options[select.selectedIndex].text.replace('【父分类】', '').trim();
+      if (!targetId) return;
+      button.disabled = true;
+      button.textContent = '合并中...';
+      try {
+        const data = await api('../api/admin/categories/merge', {
+          method: 'POST',
+          body: { sourceId: node.id, targetId: targetId },
+        });
+        mask.remove();
+        toast(`已将「${node.name}」合并到「${targetName}」：迁移 ${data.videos || 0} 部影片、${data.categories || 0} 条分类`, 'success', 4200);
+        await load();
+        await loadRules();
+      } catch (e) {
+        button.disabled = false;
+        button.textContent = '确认合并';
+        toast(e.message, 'error', 4000);
+      }
+    }
+
+    // ===== 合并规则列表 =====
+
+    async function loadRules() {
+      const data = await api('../api/admin/categories/merge-rules');
+      const list = data.list || [];
+      document.getElementById('rule-count').textContent = list.length + ' 条';
+      const box = document.getElementById('rule-list');
+      if (!list.length) {
+        box.innerHTML = '<div style="color:var(--text-3);padding:12px 0">暂无合并规则</div>';
+        return;
+      }
+      box.innerHTML = list.map((rule) => `
+        <div class="rule-item">
+          <span class="rule-name">${escapeHtml(rule.sourceName)}</span>
+          <span class="rule-arrow">→</span>
+          <span class="rule-name">${escapeHtml(rule.targetName)}</span>
+          <span class="badge ${rule.targetIsParent ? 'blue' : 'gray'}">${rule.targetIsParent ? '父分类' : '具体类型'}</span>
+          <div class="spacer"></div>
+          <button type="button" class="btn danger small" data-del-rule="${escapeHtml(rule.id)}">删除规则</button>
+        </div>`).join('');
+      box.querySelectorAll('[data-del-rule]').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          if (!(await confirmDialog('删除规则只影响后续采集入库，不会回滚已迁移的影片。确定删除？', '删除合并规则'))) return;
+          try {
+            await api('../api/admin/categories/merge-rules/' + encodeURIComponent(btn.dataset.delRule), { method: 'DELETE' });
+            toast('规则已删除', 'success');
+            loadRules();
+          } catch (e) { toast(e.message, 'error'); }
+        });
+      });
+    }
+
+    // 右键分类：仅在全局分类视图提供合并入口
+    document.getElementById('cat-tree').addEventListener('contextmenu', (e) => {
+      const node = e.target.closest('[data-node-id]');
+      if (!node) return;
+      if (document.getElementById('f-site').value) return;
+      e.preventDefault();
+      showMenu(e.clientX, e.clientY, {
+        id: node.dataset.nodeId,
+        name: node.dataset.nodeName,
+        parent: node.dataset.nodeParent,
+      });
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#ctx-menu')) hideMenu();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') hideMenu();
+    });
+    window.addEventListener('scroll', hideMenu, true);
+
+    /** 同步采集站分类。 */
+    document.getElementById('btn-sync').addEventListener('click', async () => {
+      const btn = document.getElementById('btn-sync');
+      btn.disabled = true;
+      btn.textContent = '同步中...';
+      try {
+        const data = await api('../api/admin/categories/sync', { method: 'POST', body: {} });
+        const failed = (data.failedSites || []).filter(Boolean);
+        toast(`同步完成：${data.synced} 个分类，来自 ${data.sites} 个采集站${failed.length ? '，失败：' + failed.join('、') : ''}`, 'success', 4000);
+        load();
+      } catch (e) { toast(e.message, 'error'); }
+      btn.disabled = false;
+      btn.textContent = '同步采集站分类';
+    });
+
+    document.getElementById('btn-load').addEventListener('click', () => load().catch((e) => toast(e.message, 'error')));
+
+    Promise.all([loadSites(), load(), loadRules()]).catch((e) => toast(e.message, 'error'));
+  </script>
+</body>
+</html>

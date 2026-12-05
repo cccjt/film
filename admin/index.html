@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>仪表盘 - 电影后台</title>
+  <link rel="stylesheet" href="../static/app.css" />
+</head>
+<body>
+  <script src="../static/app.js"></script>
+  <script>
+    renderLayout('dashboard', '仪表盘', '系统概览与采集状态', `
+      <div class="stat-cards" id="stat-cards">加载中...</div>
+      <div class="card">
+        <div class="card-title">分类统计</div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>分类</th><th>影片数</th><th>今日更新</th></tr></thead>
+            <tbody id="cat-stats-body"><tr><td colspan="3" style="color:var(--text-3)">加载中...</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-title">
+          运行中采集
+          <button class="btn small" id="btn-refresh-running">刷新</button>
+        </div>
+        <div id="running-box" style="color:var(--text-2)">加载中...</div>
+      </div>
+    `);
+
+    const CATEGORIES = ['电影', '电视剧', '动漫', '综艺', '纪录片', '其他'];
+
+    /** 加载统计卡片。 */
+    async function loadStats() {
+      const [total, stats, sites, running] = await Promise.all([
+        api('../api/admin/videos/count'),
+        api('../api/video-stats'),
+        api('../api/admin/collector-sites?pageSize=200'),
+        api('../api/admin/collector-sites/running'),
+      ]);
+      const enabled = (sites.list || []).filter((s) => s.status === 1).length;
+      document.getElementById('stat-cards').innerHTML = `
+        <div class="stat-card"><div class="label">影片总数</div><div class="value">${fmtNum(total)}</div><div class="sub">已发布 ${fmtNum(stats.total)}</div></div>
+        <div class="stat-card"><div class="label">今日更新</div><div class="value">${fmtNum(stats.todayUpdate)}</div><div class="sub">按上海自然日统计</div></div>
+        <div class="stat-card"><div class="label">采集站</div><div class="value">${enabled} / ${(sites.list || []).length}</div><div class="sub">启用 / 全部</div></div>
+        <div class="stat-card"><div class="label">运行中采集</div><div class="value">${(running.runningIds || []).length}</div><div class="sub">${(running.runningIds || []).length ? '正在采集' : '空闲'}</div></div>`;
+
+      const rows = await Promise.all(
+        CATEGORIES.map(async (name) => {
+          // 无 category 参数时接口按旧协议只返回 total/todayUpdate，分项需按分类逐个取（服务端有缓存）
+          const item = await api('../api/video-stats?category=' + encodeURIComponent(name));
+          return `<tr><td>${name}</td><td>${fmtNum(item.total)}</td><td>${fmtNum(item.todayUpdate)}</td></tr>`;
+        })
+      );
+      document.getElementById('cat-stats-body').innerHTML = rows.join('');
+
+      const names = {};
+      (sites.list || []).forEach((s) => { names[s.id] = s.name; });
+      const runningIds = running.runningIds || [];
+      document.getElementById('running-box').innerHTML = runningIds.length
+        ? runningIds.map((id) => `<span class="badge blue" style="margin-right:8px">${escapeHtml(names[id] || id)} 采集中</span>`).join('')
+        : '当前没有正在执行的采集任务';
+
+      document.getElementById('btn-refresh-running').addEventListener('click', loadStats);
+    }
+
+    loadStats().catch((e) => toast(e.message, 'error'));
+  </script>
+</body>
+</html>

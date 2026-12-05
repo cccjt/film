@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>采集站管理 - 电影后台</title>
+  <link rel="stylesheet" href="../static/app.css" />
+</head>
+<body>
+  <script src="../static/app.js"></script>
+  <script>
+    const state = { page: 1, pageSize: 20, keyword: '', status: '' };
+    const API_TYPES = { json: 'JSON API', xml: 'XML API', other: '其他' };
+    let refreshTimer = null;
+    let COLLECTOR_INTERVAL = 360;
+
+    /** 启动：先取公开配置（采集间隔），再渲染页面。 */
+    (async () => {
+      try {
+        const config = await api('../api/config');
+        COLLECTOR_INTERVAL = config.collectorIntervalMinutes || 360;
+      } catch (e) { /* 用默认值 */ }
+      renderLayout('collectors', '采集站管理', 'MacCMS 资源站配置 / 手动采集 / 停止（自动采集每 ' + COLLECTOR_INTERVAL + ' 分钟一轮）', `
+      <div class="card">
+        <div class="toolbar">
+          <input type="text" id="f-keyword" placeholder="搜索名称或地址" style="width:220px" />
+          <select id="f-status">
+            <option value="">全部状态</option>
+            <option value="1">启用</option>
+            <option value="0">禁用</option>
+          </select>
+          <button class="btn primary" id="btn-search">查询</button>
+          <div class="spacer"></div>
+          <button class="btn" id="btn-stop-all">停止全部</button>
+          <button class="btn primary" id="btn-add">添加采集站</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th style="width:56px">ID</th><th>名称</th><th>列表地址</th><th>类型</th>
+                <th>状态</th><th>采集状态</th><th>进度</th><th>更新时间</th><th style="width:230px">操作</th>
+              </tr>
+            </thead>
+            <tbody id="list-body">
+              <tr><td colspan="9" style="color:var(--text-3);padding:30px;text-align:center">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="pagination">
+          <span id="page-info"></span>
+          <div class="spacer"></div>
+          <button class="btn small" id="btn-prev">上一页</button>
+          <button class="btn small" id="btn-next">下一页</button>
+        </div>
+      </div>
+    `);
+
+    /** 采集状态徽章。 */
+    function statusBadge(site) {
+      if (site.collecting) return '<span class="badge blue">采集中</span>';
+      if (site.collectStatus === 'error') {
+        return `<span class="badge red" title="${escapeHtml(site.collectError || '')}">失败</span>`;
+      }
+      if (site.collectStatus === 'running') return '<span class="badge blue">采集中</span>';
+      return '<span class="badge gray">空闲</span>';
+    }
+
+    /** 采集进度描述。 */
+    function progressText(site) {
+      if (!site.lastPageCount && !site.lastCompletedPage) return '-';
+      const parts = [];
+      if (site.lastPageCount) parts.push(`共 ${fmtNum(site.lastPageCount)} 页`);
+      if (site.lastCompletedPage) parts.push(`已完成 ${fmtNum(site.lastCompletedPage)} 页`);
+      if (site.pendingPagesCount) parts.push(`<span style="color:var(--orange)">待采 ${fmtNum(site.pendingPagesCount)} 页</span>`);
+      if (site.sourceCount) parts.push(`累计 ${fmtNum(site.sourceCount)} 条`);
+      return parts.join(' · ');
+    }
+
+    /** 加载采集站列表。 */
+    async function load() {
+      const params = new URLSearchParams({ page: state.page, pageSize: state.pageSize });
+      if (state.keyword) params.set('keyword', state.keyword);
+      if (state.status) params.set('status', state.status);
+      const data = await api('../api/admin/collector-sites?' + params.toString());
+      const rows = data.list || [];
+      document.getElementById('list-body').innerHTML = rows.length
+        ? rows.map((s) => `
+          <tr>
+            <td title="${escapeHtml(s.id)}">${escapeHtml(String(s.id).slice(0, 8))}</td>
+            <td><span class="ellipsis" title="${escapeHtml(s.name)}">${escapeHtml(s.name)}</span></td>
+            <td><a href="${escapeHtml(s.listUrl)}" target="_blank" class="ellipsis" title="${escapeHtml(s.listUrl)}">${escapeHtml(s.listUrl)}</a></td>
+            <td>${escapeHtml(API_TYPES[s.apiType] || s.apiType)}</td>
+            <td>${s.status === 1 ? '<span class="badge green">启用</span>' : '<span class="badge gray">禁用</span>'}</td>
+            <td>${statusBadge(s)}</td>
+            <td style="font-size:12px;color:var(--text-2)">${progressText(s)}</td>
+            <td>${fmtTime(s.lastCollectTime)}</td>
+            <td class="actions">
+              ${s.status === 1
+                ? `<button class="btn small" data-act="disable" data-id="${escapeHtml(s.id)}">禁用</button>`
+                : `<button class="btn small" data-act="enable" data-id="${escapeHtml(s.id)}">启用</button>`}
+              <button class="btn small primary" data-act="collect" data-id="${escapeHtml(s.id)}" data-name="${escapeHtml(s.name)}">采集</button>
+              <button class="btn small" data-act="edit" data-id="${escapeHtml(s.id)}">编辑</button>
+              <button class="btn small danger" data-act="del" data-id="${escapeHtml(s.id)}" data-name="${escapeHtml(s.name)}">删除</button>
+            </td>
+          </tr>`).join('')
+        : '<tr><td colspan="9" style="color:var(--text-3);padding:30px;text-align:center">暂无采集站</td></tr>';
+
+      const totalPage = Math.max(1, Math.ceil(data.total / data.pageSize));
+      document.getElementById('page-info').textContent = `第 ${data.page} / ${totalPage} 页，共 ${fmtNum(data.total)} 条`;
+      document.getElementById('btn-prev').disabled = data.page <= 1;
+      document.getElementById('btn-next').disabled = data.page >= totalPage;
+    }
+
+    /** 新增 / 编辑弹窗。 */
+    async function showEdit(id) {
+      const isNew = !id;
+      const s = isNew ? {} : (await api('../api/admin/collector-sites?pageSize=200')).list.find((x) => x.id === id);
+      if (!isNew && !s) { toast('采集站不存在', 'error'); return; }
+      const form = `
+        <div class="form-row"><label>名称 *</label><input type="text" id="s-name" value="${escapeHtml(s.name || '')}" /></div>
+        <div class="form-row"><label>列表地址 *（ac=list，用于同步分类）</label><input type="text" id="s-listUrl" value="${escapeHtml(s.listUrl || '')}" placeholder="https://api.example.com/inc/apijson.php?ac=list" /></div>
+        <div class="form-row"><label>详情地址 *（ac=detail，用于拉取影片）</label><input type="text" id="s-detailUrl" value="${escapeHtml(s.detailUrl || '')}" placeholder="https://api.example.com/inc/apijson.php?ac=detail" /></div>
+        <div class="form-grid">
+          <div class="form-row"><label>接口类型</label><select id="s-apiType">${Object.entries(API_TYPES).map(([v, label]) => `<option value="${v}" ${(s.apiType || 'json') === v ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+          <div class="form-row"><label>状态</label><select id="s-status"><option value="1" ${(s.status ?? 1) === 1 ? 'selected' : ''}>启用</option><option value="0" ${s.status === 0 ? 'selected' : ''}>禁用</option></select></div>
+        </div>
+        <div class="form-row"><label>来源主页（备注用）</label><input type="text" id="s-sourceUrl" value="${escapeHtml(s.sourceUrl || '')}" /></div>
+        <div class="form-row"><label>备注</label><input type="text" id="s-remark" value="${escapeHtml(s.remark || '')}" /></div>`;
+      const ok = await openDialog(isNew ? '添加采集站' : '编辑采集站', form, [
+        { label: '取消' },
+        { label: '保存', primary: true, act: 'save' },
+      ]);
+      if (!ok) return;
+      const body = {
+        name: document.getElementById('s-name').value.trim(),
+        listUrl: document.getElementById('s-listUrl').value.trim(),
+        detailUrl: document.getElementById('s-detailUrl').value.trim(),
+        sourceUrl: document.getElementById('s-sourceUrl').value.trim(),
+        apiType: document.getElementById('s-apiType').value,
+        remark: document.getElementById('s-remark').value.trim(),
+        status: Number(document.getElementById('s-status').value),
+      };
+      try {
+        if (isNew) {
+          await api('../api/admin/collector-sites', { method: 'POST', body });
+          toast('创建成功', 'success');
+        } else {
+          await api('../api/admin/collector-sites/' + encodeURIComponent(id), { method: 'PUT', body });
+          toast('更新成功', 'success');
+        }
+        load();
+      } catch (e) { toast(e.message, 'error'); }
+    }
+
+    /** 通用弹窗（与影片页一致）。 */
+    function openDialog(title, bodyHtml, buttons) {
+      return new Promise((resolve) => {
+        const mask = document.createElement('div');
+        mask.className = 'mask';
+        const foot = buttons.map((b, i) =>
+          `<button class="btn ${b.primary ? 'primary' : ''}" data-i="${i}">${escapeHtml(b.label)}</button>`).join('');
+        mask.innerHTML = `
+          <div class="dialog">
+            <div class="dialog-head"><span>${escapeHtml(title)}</span><button class="close" data-i="-1">&times;</button></div>
+            <div class="dialog-body">${bodyHtml}</div>
+            <div class="dialog-foot">${foot}</div>
+          </div>`;
+        document.body.appendChild(mask);
+        let done = false;
+        const close = (result) => { if (!done) { done = true; mask.remove(); resolve(result); } };
+        mask.addEventListener('click', (e) => {
+          const btn = e.target.closest('[data-i]');
+          if (!btn) { if (e.target === mask) close(false); return; }
+          const index = Number(btn.dataset.i);
+          if (index < 0) { close(false); return; }
+          close(buttons[index].act === 'save');
+        });
+      });
+    }
+
+    /** 事件绑定。 */
+    document.getElementById('btn-search').addEventListener('click', () => {
+      state.keyword = document.getElementById('f-keyword').value.trim();
+      state.status = document.getElementById('f-status').value;
+      state.page = 1;
+      load().catch((e) => toast(e.message, 'error'));
+    });
+    document.getElementById('f-keyword').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') document.getElementById('btn-search').click();
+    });
+    document.getElementById('btn-prev').addEventListener('click', () => { state.page -= 1; load(); });
+    document.getElementById('btn-next').addEventListener('click', () => { state.page += 1; load(); });
+    document.getElementById('btn-add').addEventListener('click', () => showEdit(null).catch((e) => toast(e.message, 'error')));
+    document.getElementById('btn-stop-all').addEventListener('click', async () => {
+      if (!(await confirmDialog('确定停止全部采集任务？', '停止全部'))) return;
+      try {
+        const data = await api('../api/admin/collector-sites/stop-all', { method: 'POST', body: {} });
+        toast(`已停止 ${data.stoppedCount} 个任务`, 'success');
+        load();
+      } catch (e) { toast(e.message, 'error'); }
+    });
+
+    document.getElementById('list-body').addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-act]');
+      if (!btn) return;
+      const { act, id, name } = btn.dataset;
+      try {
+        if (act === 'enable' || act === 'disable') {
+          await api('../api/admin/collector-sites/' + encodeURIComponent(id) + '/status', {
+            method: 'PUT', body: { status: act === 'enable' ? 1 : 0 },
+          });
+          toast(act === 'enable' ? '已启用' : '已禁用', 'success');
+          load();
+        }
+        if (act === 'collect') {
+          if (!(await confirmDialog(`启动对「${name}」的手动采集？将中止当前轮次并在后台执行。`, '启动采集'))) return;
+          await api('../api/admin/collector-sites/' + encodeURIComponent(id) + '/collect', { method: 'POST', body: {} });
+          toast('采集任务已启动，正在后台执行', 'success');
+          load();
+        }
+        if (act === 'edit') await showEdit(id);
+        if (act === 'del') {
+          if (!(await confirmDialog(`确定删除采集站「${name}」？`, '删除采集站'))) return;
+          await api('../api/admin/collector-sites/' + encodeURIComponent(id), { method: 'DELETE', body: {} });
+          toast('删除成功', 'success');
+          load();
+        }
+      } catch (err) { toast(err.message, 'error'); }
+    });
+
+    // 采集进行中时每 5 秒自动刷新列表
+    refreshTimer = setInterval(async () => {
+      try {
+        const running = await api('../api/admin/collector-sites/running');
+        if ((running.runningIds || []).length) load();
+      } catch (e) { /* 忽略刷新失败 */ }
+    }, 5000);
+
+    load().catch((e) => toast(e.message, 'error'));
+    })();
+  </script>
+</body>
+</html>

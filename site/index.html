@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>高分电影 - 海量影视资源免费在线观看</title>
+<!-- 站点图标：橙色播放键，避免标签页用默认空白图标 -->
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23ff6b00'/%3E%3Cpath d='M13 9l11 7l-11 7z' fill='%23fff'/%3E%3C/svg%3E" />
+<link rel="stylesheet" href="../static/site.css?v=20261031e" />
+</head>
+<body>
+<!-- 结构对齐原 Nuxt 版 MovieShell：左侧 140px 分类栏 + 右侧 header/内容区 -->
+<div class="app is-dark" id="app">
+  <aside class="category-sidebar">
+    <div class="sidebar-header">
+      <span class="sidebar-title">电影分类</span>
+      <!-- 手机端抽屉展开后，汉堡被抽屉盖住，这里给一个明确的收起按钮（桌面端隐藏） -->
+      <button class="sidebar-close" id="btn-nav-close" type="button" title="收起菜单" aria-label="收起菜单">
+        <span id="ico-nav-close"></span>
+      </button>
+    </div>
+    <nav class="sidebar-nav" id="sidebar-nav"></nav>
+    <!-- 管理员入口 + 退出登录：钉在侧栏底部（nav 是 flex:1，会把这块顶到最下）。
+         手机端抽屉展开后也在底部，随手就能点到。 -->
+    <div class="sidebar-footer">
+      <a class="admin-entry" data-admin-only hidden href="../admin/index.html" title="电影管理">
+        <span id="ico-admin"></span><span class="admin-entry-txt">电影管理</span>
+      </a>
+      <button class="sidebar-logout" id="btn-logout" type="button" title="退出登录">
+        <span id="ico-logout"></span><span class="sidebar-logout-txt">退出登录</span>
+      </button>
+    </div>
+  </aside>
+
+  <!-- 手机端分类抽屉的遮罩（桌面端 display:none，永不出现） -->
+  <div class="nav-mask" id="nav-mask"></div>
+
+  <div class="main" id="movie-content-area">
+    <header class="site-header">
+      <div class="header-inner">
+        <div class="header-left">
+          <button class="nav-toggle" id="btn-nav" type="button" title="分类" aria-label="分类菜单">
+            <span id="ico-menu"></span>
+          </button>
+          <div class="search-wrap">
+            <div class="search-box">
+              <input id="q" type="text" placeholder="搜索电影、电视剧、综艺、动漫..." autocomplete="off" />
+              <button class="search-clear" id="btn-search-clear" type="button" title="清除搜索" aria-label="清除搜索" hidden><span id="ico-search-clear"></span></button>
+              <button id="btn-search" type="button" title="搜索" aria-label="搜索"></button>
+            </div>
+          </div>
+          <div class="hot-search" id="hot-search">
+            <span class="hot-label">热搜:</span>
+          </div>
+        </div>
+
+        <div class="stats">
+          <span>总数：<b id="stat-total">0</b></span>
+          <span>今日更新：<b id="stat-today">0</b></span>
+        </div>
+
+        <!-- 顶栏右侧：收藏 + 播放历史 + 主题切换。两个面板都从按钮下方展开，本地存储 -->
+        <div class="header-right">
+          <button class="fav-toggle" id="btn-fav" type="button" title="我的收藏" aria-label="我的收藏" aria-expanded="false" aria-controls="fav-panel">
+            <span id="ico-fav"></span>
+          </button>
+          <button class="history-toggle" id="btn-history" type="button" title="播放历史" aria-label="播放历史" aria-expanded="false" aria-controls="history-panel">
+            <span id="ico-history"></span>
+          </button>
+          <button class="theme-toggle" id="btn-theme" type="button">
+            <span id="ico-theme"></span>
+          </button>
+
+          <div class="history-panel" id="history-panel" hidden>
+            <div class="history-head">
+              <span class="history-title">播放历史</span>
+              <button class="history-clear" id="btn-history-clear" type="button" hidden>清空</button>
+            </div>
+            <div class="history-list" id="history-list"></div>
+            <div class="history-empty" id="history-empty">暂无播放记录</div>
+          </div>
+
+          <div class="history-panel" id="fav-panel" hidden>
+            <div class="history-head">
+              <span class="history-title">我的收藏</span>
+            </div>
+            <div class="history-list" id="fav-list"></div>
+            <div class="history-empty" id="fav-empty">暂无收藏</div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+      <div class="page" id="page">
+        <section class="filters" id="filters"></section>
+        <div class="state-box" id="state-box" hidden></div>
+        <div class="movie-grid" id="grid"></div>
+        <div id="list-hint"></div>
+        <div class="pager" id="pager"></div>
+      </div>
+    </div>
+
+    <button class="back-top" id="btn-top" type="button" title="返回顶部" hidden><span id="ico-top"></span></button>
+
+    <!-- ===== 播放层：绝对定位覆盖 header + 内容区（与原 Teleport 到 #movie-content-area 一致） ===== -->
+    <div class="player-overlay" id="player-overlay" hidden>
+      <div class="player-page">
+        <!-- 播放页三栏：左侧详情（可向左拖宽）+ 播放器 + 右侧选集。
+             左侧收起时 detail-box 会被 JS 搬回播放器下方（.play-col 内），即原来的位置。 -->
+        <div class="play-row" id="play-row">
+          <aside class="detail-col" id="detail-col" hidden></aside>
+          <div class="detail-grip" id="detail-grip" hidden><div class="resize-bar"></div></div>
+
+          <div class="play-col">
+        <section class="stage">
+          <div class="stage-row" id="stage-row">
+            <div class="stage-main">
+              <div class="now-playing">
+                <button class="now-back" id="btn-back" type="button" title="返回列表"><span id="ico-back"></span></button>
+                <span class="now-label">正在播放:</span>
+                <span class="now-title" id="now-title"></span>
+                <span class="now-line" id="now-line"></span>
+                <button class="now-close" id="btn-close" type="button" title="关闭"><span id="ico-close"></span></button>
+              </div>
+
+              <div class="video-col">
+                <div class="video-box">
+                  <div id="dplayer"></div>
+                  <div class="play-mask" id="play-placeholder">
+                    <span id="ico-play"></span>
+                    <p class="hint">请点击右侧集数开始播放</p>
+                  </div>
+                  <div class="play-mask" id="play-loading" hidden>
+                    <span id="ico-loading" class="spin"></span>
+                  </div>
+                </div>
+                <div class="progress-line"><div id="progress-fill"></div></div>
+
+                <!-- 播放地址：紧贴播放器下面、影片名称（详情卡）上面，用来核对当前地址是否有效。
+                     放在 video-col 里是因为这个列是纵向 flex，地址会紧跟进度条而不是被拉到列底。 -->
+                <div class="play-url" id="play-url" hidden>
+                  <span class="play-url-label">播放地址</span>
+                  <code class="play-url-text" id="play-url-text"></code>
+                  <button class="play-url-btn" id="btn-copy-url" type="button" title="复制地址" aria-label="复制地址"></button>
+                  <button class="play-url-btn" id="btn-open-url" type="button" title="新窗口打开" aria-label="新窗口打开"></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="resize-handle" id="resize-handle"><div class="resize-bar"></div></div>
+
+            <div class="episodes" id="episodes">
+              <div class="ep-head" id="ep-head"></div>
+              <div class="ep-box">
+                <div class="ep-tabs" id="ep-tabs-bar">
+                  <button class="ep-tabs-arrow" id="ep-tabs-prev" type="button" title="向左滚动" aria-label="向左滚动"><span id="ico-tabs-prev"></span></button>
+                  <div class="ep-tabs-list" id="ep-tabs"></div>
+                  <button class="ep-tabs-arrow" id="ep-tabs-next" type="button" title="向右滚动" aria-label="向右滚动"><span id="ico-tabs-next"></span></button>
+                </div>
+                <div class="ep-scroll">
+                  <div class="ep-grid" id="ep-grid"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="detail-box" id="detail-box" hidden></section>
+
+        <section class="related" id="related" hidden>
+          <h2 class="related-title"><span class="related-bar"></span>相关推荐</h2>
+          <div class="related-grid" id="related-grid"></div>
+        </section>
+          </div><!-- /play-col -->
+        </div><!-- /play-row -->
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="../static/icons.js?v=20261031d"></script>
+<script src="../static/site.js?v=20261030"></script>
+<script src="../static/movie.js?v=20261031e"></script>
+</body>
+</html>

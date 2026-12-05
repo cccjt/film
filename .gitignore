@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 运行时数据（库文件、日志、分类映射运行时扩展）
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/category-map.runtime.json
+logs/
+*.log
+
+# 环境配置（含账号密码，不要提交）
+.env
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 分享缓存
+.trae-html-share-packages/
+
+# Android TV 构建与签名（含明文密码，不提交）
+android-tv/keystore.properties
+android-tv/local.properties
+android-tv/dist/
+android-tv/.gradle/
+android-tv/build/
+android-tv/app/build/
+*.jks
+*.keystore

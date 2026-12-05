@@ -1,0 +1,23 @@
+[project]
+name = "move-movie"
+version = "1.0.0"
+description = "电影采集与播放数据服务（Python 独立版，含迷你后台）"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+    "sqlalchemy>=2.0",
+    "httpx>=0.27",
+    "pymysql>=1.1",
+    "defusedxml>=0.7",
+    "cryptography>=43",
+    # Windows 无系统时区库，ZoneInfo("Asia/Shanghai") 依赖它（统计按上海日）
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+# pymysql 仅一次性迁移脚本 scripts/migrate_from_mysql.py 需要；
+# 纯 SQLite 部署可去掉：uv pip install -e . 后本依赖仍会被装上，属可接受体积。
+
+[tool.uv]
+package = false
