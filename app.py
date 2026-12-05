@@ -80,10 +80,13 @@ app.mount("/admin", StaticFiles(directory=str(settings.admin_dir), html=True), n
 def index(request: Request, db: Session = Depends(get_db)):
     """根路径按登录态分流：已登录进电影站，未登录进登录页。
 
+    AUTH_DISABLED=true（本地截图/演示）时游客直接进电影站，后台仍需登录。
     跳转目标一律用相对地址，反代到子路径（如 /move/）时自然生效。
     """
     role = resolve_role(db, extract_token(request))
-    return RedirectResponse("site/" if role else "admin/login.html")
+    if role or settings.auth_disabled:
+        return RedirectResponse("site/")
+    return RedirectResponse("admin/login.html")
 
 
 # ===== 异常处理：统一 {code, message, data} =====

@@ -31,6 +31,7 @@ COOKIE_NAME = "session"
 
 ROLE_ADMIN = "admin"
 ROLE_USER = "user"
+ROLE_GUEST = "guest"  # 仅 AUTH_DISABLED=true 时出现，表示免登录游客
 
 # 连续失败次数上限与各级锁定时长（秒）
 MAX_ATTEMPTS = 3
@@ -225,10 +226,13 @@ def current_read_access(request: Request, db: Session = Depends(get_db)) -> str:
     """FastAPI 依赖：只读数据放行，登录会话或 TV 端密钥任一满足即可。
 
     仅用于公开读接口（列表/详情/分类/统计）；后台写接口仍走 require_admin。
+    AUTH_DISABLED=true 时游客也放行（本地截图/演示用），返回 ROLE_GUEST。
     """
     role = resolve_role(db, extract_token(request))
     if role is not None:
         return role
+    if settings.auth_disabled:
+        return ROLE_GUEST
     if app_key_valid(request):
         return "app"
     raise MovieException("登录已过期，请重新登录", code=401, status_code=401)

@@ -19,6 +19,10 @@ logs/
 .DS_Store
 Thumbs.db
 
+# 本地记录（只保留在本地，不推送）
+CHANGELOG.md
+AGENTS.md
+
 # 分享缓存
 .trae-html-share-packages/
 

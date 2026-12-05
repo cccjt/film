@@ -56,10 +56,11 @@ def video_categories_front(db: Session = Depends(get_db), _role: str = Depends(c
 
 @router.get("/config")
 def public_config(_role: str = Depends(current_read_access)):
-    """运行配置（供后台页面展示采集间隔等）。"""
+    """运行配置（供后台页面展示采集间隔等；authDisabled 供前台判断免登录预览）。"""
     return ok(
         {
             "collectorEnabled": settings.collector_enabled,
             "collectorIntervalMinutes": settings.collector_interval_minutes,
+            "authDisabled": settings.auth_disabled,
         }
     )

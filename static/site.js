@@ -30,11 +30,17 @@ async function siteApi(url, options = {}) {
   return body.data;
 }
 
-/** 取当前登录态；未登录时 siteApi 已跳转登录页。 */
+/** 取当前登录态；免登录预览（AUTH_DISABLED）时按游客处理，不跳登录页。 */
 async function bootstrap() {
   let me;
   try {
-    me = await siteApi('../api/admin/auth/me');
+    const conf = await siteApi('../api/config');
+    if (conf && conf.authDisabled) {
+      // 服务端已放开前台读接口：不走 /me（未登录会 401 跳转），直接按游客渲染
+      me = { role: null, admin: false, guest: true };
+    } else {
+      me = await siteApi('../api/admin/auth/me');
+    }
   } catch (e) {
     return null;
   }
@@ -43,6 +49,11 @@ async function bootstrap() {
   document.querySelectorAll('[data-admin-only]').forEach((el) => { el.hidden = !me.admin; });
   const out = document.getElementById('btn-logout');
   if (out) {
+    if (me.guest) {
+      // 游客没有会话，退出按钮无意义（截图时也让侧栏更干净）
+      out.hidden = true;
+      return me;
+    }
     out.addEventListener('click', async () => {
       try { await siteApi('../api/admin/auth/logout', { method: 'POST', body: {} }); } catch (e) { /* 忽略 */ }
       location.replace('../admin/login.html');

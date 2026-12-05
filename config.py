@@ -67,6 +67,11 @@ class Settings:
         # 为空时该放行方式关闭，数据接口仍只认登录会话。
         self.app_access_key: str = os.environ.get("APP_ACCESS_KEY", "").strip()
 
+        # 免登录预览开关（默认关闭，仅用于本地截图/演示）：
+        # 开启后根路径直接进电影站，公开读接口（列表/详情/分类/统计/配置）无需登录放行；
+        # 后台页面与写接口仍需密码登录，安卓 TV 的 X-App-Key 逻辑不变。
+        self.auth_disabled: bool = _bool("AUTH_DISABLED", False)
+
         # 采集器
         self.collector_enabled: bool = _bool("COLLECTOR_ENABLED", True)
         self.collector_interval_minutes: int = max(1, _int("COLLECTOR_INTERVAL_MINUTES", 180))
