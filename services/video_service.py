@@ -28,7 +28,7 @@ FIXED_CATEGORIES = ["电影", "电视剧", "动漫", "综艺", "纪录片", "其
 KNOWN_LANGUAGES = ["国语", "英语", "粤语", "闽南语", "韩语", "日语"]
 ALLOWED_STATUS = {"draft", "published"}
 # 软删除标记：只由 delete() 写入，任何「发布状态」接口都改不出这个值（也改不回来）。
-# 为什么复用 status 而不加 is_deleted 列：老库 video_item 没有该列，加列要迁移 21 万行；
+# 为什么复用 status 而不加 is_deleted 列：老库 film_item 没有该列，加列要迁移 21 万行；
 # 而 status 本来就是「是否对外可见」的唯一开关，多一个取值即可表达。
 STATUS_DELETED = "deleted"
 ALLOWED_CATEGORY = {"电视剧", "电影", "动漫", "综艺", "纪录片", "其他"}
@@ -53,22 +53,22 @@ def _language_unknown_condition() -> str:
     """「其它」语言：语言列表非空且不含任一已知语言（对齐旧 MySQL 组合判断）。"""
     if _DIALECT == "mysql":
         not_known = " OR ".join(
-            f"JSON_CONTAINS(video_item.language, JSON_QUOTE(:lang_{i}))"
+            f"JSON_CONTAINS(film_item.language, JSON_QUOTE(:lang_{i}))"
             for i in range(len(KNOWN_LANGUAGES))
         )
-        return f"JSON_LENGTH(video_item.language) > 0 AND NOT ({not_known})"
+        return f"JSON_LENGTH(film_item.language) > 0 AND NOT ({not_known})"
     not_known = " OR ".join(
-        json_contains("video_item.language", f"lang_{i}") for i in range(len(KNOWN_LANGUAGES))
+        json_contains("film_item.language", f"lang_{i}") for i in range(len(KNOWN_LANGUAGES))
     )
     return (
-        f"COALESCE(json_type(video_item.language),'') = 'array' "
-        f"AND json_array_length(video_item.language) > 0 AND NOT ({not_known})"
+        f"COALESCE(json_type(film_item.language),'') = 'array' "
+        f"AND json_array_length(film_item.language) > 0 AND NOT ({not_known})"
     )
 
 
 def _actors_cast() -> str:
     """演员字段的文本化表达式（关键词模糊搜索用）。"""
-    return "CAST(video_item.actors AS CHAR)" if _DIALECT == "mysql" else "CAST(video_item.actors AS TEXT)"
+    return "CAST(film_item.actors AS CHAR)" if _DIALECT == "mysql" else "CAST(film_item.actors AS TEXT)"
 
 
 # ===== 查询 =====
@@ -93,7 +93,7 @@ def _apply_filters(stmt, params, admin: bool):
         stmt = stmt.where(Video.site_id == params.siteId)
 
     if params.typeName:
-        stmt = stmt.where(text(json_contains("video_item.tags", "tag"))).params(tag=params.typeName)
+        stmt = stmt.where(text(json_contains("film_item.tags", "tag"))).params(tag=params.typeName)
 
     if params.language:
         if params.language == "其它":
@@ -103,8 +103,8 @@ def _apply_filters(stmt, params, admin: bool):
         else:
             stmt = stmt.where(
                 or_(
-                    text(json_contains("video_item.language", "language")),
-                    text(json_contains("video_item.tags", "language")),
+                    text(json_contains("film_item.language", "language")),
+                    text(json_contains("film_item.tags", "language")),
                 )
             ).params(language=params.language)
 

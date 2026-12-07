@@ -632,7 +632,7 @@ def _ensure_site_parent(db: Session, site_id: str, parent: str, now: datetime) -
 def _migrate_videos(db: Session, source_name: str, source_is_parent: bool, final: MergeTarget) -> int:
     """按原分类迁移历史影片，返回迁移数量。
 
-    父分类按 video_item.category 匹配；具体类型按 tags[0] 匹配（采集入库始终把类型名放第一位）。
+    父分类按 film_item.category 匹配；具体类型按 tags[0] 匹配（采集入库始终把类型名放第一位）。
     查询直接在数据库里过滤，避免把 20 万行影片整批读进内存做判断。
     """
     names = variants(source_name)

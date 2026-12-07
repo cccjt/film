@@ -1,8 +1,8 @@
 """ORM 模型：表名与列名同旧 MySQL 库一一对应，保证迁移脚本可直搬。
 
-- video_item          影片（tags/language/actors/play_sources 为 JSON 列）
-- video_category      分类（type_id + site_id 唯一；site_id 为空表示全局分类）
-- video_collector_site 采集站（pending_pages 为 JSON 列）
+- film_item          影片（tags/language/actors/play_sources 为 JSON 列）
+- film_category      分类（type_id + site_id 唯一；site_id 为空表示全局分类）
+- film_collector_site 采集站（pending_pages 为 JSON 列）
 - admin_session       迷你后台登录会话（Python 版新增，旧库无此表）
 
 时间列一律存 UTC naive datetime，输出时转 ISO-8601 UTC。
@@ -30,11 +30,11 @@ class Base(DeclarativeBase):
 
 
 class Video(Base):
-    __tablename__ = "video_item"
+    __tablename__ = "film_item"
     __table_args__ = (
-        Index("ix_video_item_title", "title"),
-        Index("ix_video_item_status_category_year", "status", "category", "year"),
-        Index("ix_video_item_source_id", "source_id"),
+        Index("ix_film_item_title", "title"),
+        Index("ix_film_item_status_category_year", "status", "category", "year"),
+        Index("ix_film_item_source_id", "source_id"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -68,7 +68,7 @@ class Video(Base):
 
 
 class VideoCategory(Base):
-    __tablename__ = "video_category"
+    __tablename__ = "film_category"
     __table_args__ = (UniqueConstraint("type_id", "site_id", name="uq_category_type_site"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -93,7 +93,7 @@ class CategoryMergeRule(Base):
     这里保留下来是为了让后续采集入库与分类同步继续按同样的口径归并。
     """
 
-    __tablename__ = "category_merge_rule"
+    __tablename__ = "film_category_merge_rule"
     __table_args__ = (UniqueConstraint("source_name", name="uq_category_merge_source"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
@@ -109,7 +109,7 @@ class CategoryMergeRule(Base):
 
 
 class CollectorSite(Base):
-    __tablename__ = "video_collector_site"
+    __tablename__ = "film_collector_site"
     __table_args__ = (Index("ix_collector_site_status", "status"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
