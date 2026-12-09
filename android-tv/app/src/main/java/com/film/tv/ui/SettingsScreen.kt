@@ -111,7 +111,7 @@ fun SettingsScreen(
             Text(text = "服务器地址", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "默认 https://YOUR_DOMAIN/api；如需内网或换服可在此修改",
+                text = "默认地址由 android-tv/local.properties 配置；如需内网或换服可在此修改",
                 color = TextDim,
                 fontSize = 13.sp,
             )

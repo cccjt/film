@@ -54,13 +54,14 @@ class Settings:
         self.host: str = os.environ.get("HOST", "0.0.0.0")
         self.port: int = _int("PORT", 8000)
 
-        # 账号（旧格式，兼容保留）：admin:EXAMPLE_PASSWORD;ops:EXAMPLE_PASSWORD2 —— 明文存储
+        # 账号（旧格式，兼容保留）：user1:EXAMPLE_PASSWORD;user2:EXAMPLE_PASSWORD2 —— 明文存储
         # 新版登录只认密码（无用户名），密码归属哪个角色决定权限：
         #   ADMIN_PASSWORD -> 管理员（进电影站，顶部多一个「后台管理」入口）
         #   USER_PASSWORD  -> 普通用户（只进电影站）
-        self.accounts_raw: str = os.environ.get("ACCOUNTS", "admin:REMOVED_PASSWORD")
+        # 不再提供可登录的默认值；未配置对应环境变量时该角色不可用。
+        self.accounts_raw: str = os.environ.get("ACCOUNTS", "")
         self.admin_password: str = os.environ.get("ADMIN_PASSWORD", "").strip() or self._fallback_password()
-        self.user_password: str = os.environ.get("USER_PASSWORD", "").strip() or "REMOVED_PASSWORD"
+        self.user_password: str = os.environ.get("USER_PASSWORD", "").strip()
         self.session_days: int = _int("SESSION_DAYS", 7)
 
         # 安卓 TV 端只读密钥：App 携带 X-App-Key 拉列表/详情，无需登录。
@@ -101,7 +102,7 @@ class Settings:
         accounts = self.accounts()
         if accounts:
             return next(iter(accounts.values()))
-        return "REMOVED_PASSWORD"
+        return ""
 
 
 settings = Settings()

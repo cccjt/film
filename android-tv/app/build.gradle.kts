@@ -18,10 +18,17 @@ android {
         versionCode = 1
         versionName = "1.0.0"
 
-        // 生产入口：nginx 将 /api/ 反代到 127.0.0.1:8000 的数据接口
-        buildConfigField("String", "API_BASE_URL", "\"https://YOUR_DOMAIN/api\"")
-        // 只读访问密钥，与后端 .env 的 APP_ACCESS_KEY 一致
-        buildConfigField("String", "APP_ACCESS_KEY", "\"YOUR_APP_ACCESS_KEY\"")
+        // 默认地址为占位符；本地构建可在 android-tv/local.properties 配置
+        // API_BASE_URL / APP_ACCESS_KEY（该文件已 gitignore，不入库）。
+        val localProps = Properties()
+        val localFile = rootProject.file("local.properties")
+        if (localFile.exists()) {
+            localFile.inputStream().use { localProps.load(it) }
+        }
+        val apiBaseUrl = localProps.getProperty("API_BASE_URL", "https://YOUR_DOMAIN/api")
+        val appAccessKey = localProps.getProperty("APP_ACCESS_KEY", "")
+        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        buildConfigField("String", "APP_ACCESS_KEY", "\"$appAccessKey\"")
     }
 
     signingConfigs {

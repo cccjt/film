@@ -35,7 +35,7 @@
 | 层 | 选型 |
 | --- | --- |
 | Web | FastAPI + uvicorn（单端口 8000，页面与 API 同源） |
-| 数据库 | MySQL 5.7+（默认，原 your_db 库）；SQLite 亦可（改 `DATABASE_URL` 即可，双方言查询自动切换） |
+| 数据库 | MySQL 5.7+（默认，原业务库）；SQLite 亦可（改 `DATABASE_URL` 即可，双方言查询自动切换） |
 | ORM | SQLAlchemy 2.0 |
 | HTTP 采集 | httpx |
 | XML 解析 | defusedxml（禁 DTD，防 XXE） |
@@ -82,8 +82,8 @@ uv sync
 # 或已有虚拟环境：uv pip install -e .
 
 # 2) 配置
-cp .env.example .env
-#    ⚠️ 务必修改 ADMIN_PASSWORD 里的默认密码 REMOVED_PASSWORD
+#    创建 .env 并填入必要配置（见下方配置表）
+#    ⚠️ 必须自行设置 ADMIN_PASSWORD、USER_PASSWORD 和 APP_ACCESS_KEY；代码不再提供可登录默认值
 
 # 3) 启动
 .venv/Scripts/python.exe app.py          # Windows
@@ -98,7 +98,8 @@ cp .env.example .env
 生产部署示例：
 
 ```bash
-DATABASE_URL=sqlite:////data/movie.db ADMIN_PASSWORD=你的密码 \
+DATABASE_URL=sqlite:////data/movie.db ADMIN_PASSWORD=你的管理员密码 \
+USER_PASSWORD=你的用户密码 APP_ACCESS_KEY=你的App只读密钥 \
 COLLECTOR_ENABLED=true COLLECTOR_INTERVAL_MINUTES=180 \
 .venv/Scripts/python.exe app.py
 ```
@@ -109,7 +110,8 @@ COLLECTOR_ENABLED=true COLLECTOR_INTERVAL_MINUTES=180 \
 | --- | --- | --- |
 | `DATABASE_URL` | `sqlite:///./data/movie.db` | SQLite 文件路径；也支持 MySQL（`mysql+pymysql://...`） |
 | `HOST` / `PORT` | `0.0.0.0` / `8000` | 监听地址与端口 |
-| `ADMIN_PASSWORD` | `REMOVED_PASSWORD` | 后台登录密码（**只需密码，无用户名**）；为空时回退 `ACCOUNTS` 第一个账号的密码 |
+| `ADMIN_PASSWORD` | 无（必须配置） | 管理员密码（**只需密码，无用户名**）；为空时回退 `ACCOUNTS` 第一个账号的密码，未配置则管理员不可用 |
+| `USER_PASSWORD` | 无（必须配置） | 普通用户密码（只进电影站）；未配置则用户角色不可用 |
 | `SESSION_DAYS` | `7` | 登录会话有效期（天） |
 | `COLLECTOR_ENABLED` | `true` | 自动采集总开关；关闭后定时轮次不注册，手动采集仍可用 |
 | `COLLECTOR_INTERVAL_MINUTES` | `180` | 自动采集间隔（分钟）；服务启动 1 分钟后补跑首轮，之后按间隔循环 |
@@ -122,7 +124,7 @@ COLLECTOR_ENABLED=true COLLECTOR_INTERVAL_MINUTES=180 \
 `android-tv/` 是独立的原生 Kotlin 工程（Compose for TV + Media3 ExoPlayer），只做浏览与播放，
 不做管理、不需要登录：
 
-- 默认服务地址 `https://YOUR_DOMAIN/api`，可在 App 设置页修改；服务端由 nginx 把 `/api/` 反代到 8000。
+- 默认服务地址为占位符 `https://YOUR_DOMAIN/api`，本地构建请在 `android-tv/local.properties` 配置 `API_BASE_URL`；也可在 App 设置页修改；服务端由 nginx 把 `/api/` 反代到 8000。
 - 请求统一带 `X-App-Key`（值等于后端 `.env` 的 `APP_ACCESS_KEY`），网页密码门不受影响。
 - 功能：分类/列表/搜索/详情/选集、本地播放历史与续播、自动下一集、收藏、线路切换。
 - 播放只保留 m3u8/mp4/webm 直链线路，分享页地址（非直链）不展示，避免播放器报错。
@@ -135,7 +137,7 @@ adb install -r app/build/outputs/apk/release/app-release.apk
 ```
 
 签名配置在 `android-tv/keystore.properties`（keystore 与密码都在项目内，换机升级需保持一致）。
-改动 `APP_ACCESS_KEY` 后必须同步改 `android-tv/app/build.gradle.kts` 里的 `APP_ACCESS_KEY` 并重新打包。
+安卓端地址与 `APP_ACCESS_KEY` 不再写入源码：在 `android-tv/local.properties` 配置 `API_BASE_URL` 与 `APP_ACCESS_KEY`（该文件已 gitignore），改动后重新打包。
 
 ## 登录与 IP 锁定
 
@@ -220,8 +222,8 @@ move/
 
 ## 数据存放与迁移
 
-**当前数据在原 MySQL 库**（`YOUR_DB_HOST:13306/your_db` 的
-`video_item` / `video_category` / `video_collector_site` 三表，219,129 部影片）。
+**当前数据在原 MySQL 库**（地址与库名见服务端 `.env` 的 `DATABASE_URL`，
+包含 `video_item` / `video_category` / `video_collector_site` 三表，219,129 部影片）。
 
 - 2026-10-18：电影数据曾迁入过一次 SQLite；因单库 784MB 过大不适合部署，
   已按需求方决定**原路还原回 MySQL**（保留自增主键、legacy_id、JSON 列、
